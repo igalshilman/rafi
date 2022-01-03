@@ -1,5 +1,8 @@
 ### Vert.x ###
 .vertx/
+build/
+target/
+.idea
 
 ### Eclipse ###
 
