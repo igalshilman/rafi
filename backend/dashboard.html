@@ -116,9 +116,6 @@ const unveiler = (function() {
 		}
 	}
 
-	async function post(url, str) {
-			}
-
 	async function decrypt(secret, what) {
 		const tink = base64ToArrayBuffer(what);
 		const iv = tink.slice(0, 12); // iv
