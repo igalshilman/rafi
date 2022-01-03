@@ -16,7 +16,7 @@ cd responder
 
 3. in the browser
 
-```
-Goto (http://localhost:3000)[http://localhost:3000] 
+
+Goto [http://localhost:3000](http://localhost:3000) 
 And open the JavaScript console
-```
+
