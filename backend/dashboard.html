@@ -1,0 +1,174 @@
+<html>
+<body>
+<script>
+
+/*
+1. generate private key for the agent, and keep it with the agent:
+
+$ openssl ecparam -name secp384r1 -genkey -noout -out priv-key.pem
+
+2. generate a public key from that private key, and store it in a PEM format
+
+openssl ec -in priv-key.pem -pubout > pub-key.pem
+openssl pkcs8 -topk8 -inform PEM -outform PEM -in priv-key.pem -out priv-key-pkcs8.pem -nocrypt
+
+3. paste below the contents of pub-key.pem
+4. in the java agent use the content of priv-key-pkcs8.pem
+*/
+
+
+const AGENT_PUBLIC_KEY_PEM  = `
+-----BEGIN PUBLIC KEY-----
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE7hktzMlyOUS6UD0vPgpSRJOSHIF83pOW
+yrGbhLcmWJajNykittFtwz/prAuYKktdMCzRDUcmcabmq8QwkHNOoM7Ee3NOE7l0
+fYdFrWwJQvGPhoBBcCbRauk/2+9z4qw2
+-----END PUBLIC KEY-----
+`;
+
+
+const unveiler = (function() {
+	const CURVE_SPEC = {
+		name: "ECDH",
+		namedCurve: "P-384"
+	};
+
+	const ENC_SPEC = {
+		name: "AES-GCM",
+		length: 256
+	};
+
+	function arrayBufferToBase64(buffer) {
+		let binary = '';
+		const bytes = new Uint8Array(buffer);
+		const len = bytes.byteLength;
+		for (var i = 0; i < len; i++) {
+			binary += String.fromCharCode(bytes[i]);
+		}
+		return window.btoa(binary);
+	}
+
+	function base64ToArrayBuffer(base64str) {
+		const str = window.atob(base64str);
+		const buf = new ArrayBuffer(str.length);
+		const bufView = new Uint8Array(buf);
+		for (let i = 0, strLen = str.length; i < strLen; i++) {
+			bufView[i] = str.charCodeAt(i);
+		}
+		return buf;
+	}
+
+	/**
+	 * Loads AGENT_PUBLIC_KEY_PEM as a WebCrypto public key.
+	 * This function returns a promise of the public key.
+	 * @returns promise with the agent's public key.
+	 */
+	async function theirPublicKey() {
+		const start = "-----BEGIN PUBLIC KEY-----";
+		const end = "-----END PUBLIC KEY-----";
+		const key64 = AGENT_PUBLIC_KEY_PEM.replace(start, "").replace(end, "").replaceAll("\n", "");
+		const buffer = base64ToArrayBuffer(key64);
+
+		return {
+			key: await window.crypto.subtle.importKey("spki", buffer, CURVE_SPEC, true,[]),
+			key64: key64
+		};
+	}
+
+	/**
+	 * Generates an ephemeral EC key pair, this is our key pair
+	 * and we use the private part to mix with the agent's public part to create a shared secret,
+	 * and send our public part to the agent, so it can mix their private part with out public part and derive
+	 * exactly the same shared secret.
+	 *
+	 * @returns a promise with our ephemeral EC key pair. 
+	 * 
+	 */
+	function ourKeyPair() {
+		return  window.crypto.subtle.generateKey(CURVE_SPEC, false, ["deriveBits"]);
+	}
+
+	async function handshake() {
+		const our = await ourKeyPair();
+		const their = await theirPublicKey();
+
+		const secretBits = await window.crypto.subtle.deriveBits({
+			name: "ECDH",
+      			namedCurve: "P-384",
+      			public: their.key
+    			},
+    			our.privateKey,
+    			256
+  		);
+
+ 		const secret = await window.crypto.subtle.importKey(
+    			"raw",
+   			secretBits,
+    			ENC_SPEC.name,
+    			false,
+    			["encrypt", "decrypt"]
+  		);
+
+		const ourPublic = await window.crypto.subtle.exportKey("spki", our.publicKey);
+		return {
+			secret: secret, 
+			our:	arrayBufferToBase64(ourPublic),
+			their:  their.key64
+		}
+	}
+
+	async function post(url, str) {
+			}
+
+	async function decrypt(secret, what) {
+		const tink = base64ToArrayBuffer(what);
+		const iv = tink.slice(0, 12); // iv
+		const encrypted = tink.slice(12);
+
+		const decrypted = await crypto.subtle.decrypt({"name": ENC_SPEC.name ,"iv":iv, tagLength: 128}, secret, encrypted);
+		const decoded = new TextDecoder().decode(decrypted);
+		return decoded;
+	}
+
+	async function make_unveiler() {
+		const {secret, our, their} = await handshake();
+		return async function(items) {
+			 const req = {
+				responder: their,
+				client:	our,
+				items:	items
+			 };
+			 const reqJson = JSON.stringify(req);
+			 const response = await fetch('/unveil', {
+				method: 'POST', 
+				mode: 'same-origin',
+				cache: 'no-cache', 
+				credentials: 'same-origin', 
+				headers: {
+				'Content-Type': 'application/json'
+				},
+				redirect: 'error', 
+				referrerPolicy: 'strict-origin',
+				body: reqJson 
+			});
+			if (!response.ok) {
+				console.log(response.text());
+				throw new Error('failed decrypting values.');
+			}
+			const base64encrypted = await response.text();
+			const plainJson = await decrypt(secret, base64encrypted);
+			return JSON.parse(plainJson);
+		};
+        }
+
+	return make_unveiler();
+})();
+
+  
+unveiler.then(async (unveil) => {
+	let plain = await unveil(["foo", "bar", "baz"]); // <-- imagine these are encrypted values with aes-sip
+	console.log(plain); // <-- now plain is a JS array of decrypted plain text values.
+}); 
+
+</script>
+</body>
+</html>
