@@ -7,19 +7,19 @@ import java.util.List;
 
 public final class UnveilRequest {
   private final String clientPublicKeyBase64;
-  private final List<String> itemsToDecode;
+  private final List<String> itemsToUnveil;
 
   @JsonCreator
-  public UnveilRequest(@JsonProperty("client") String clientPublicKeyBase64, @JsonProperty("items") List<String> itemsToDecode) {
+  public UnveilRequest(@JsonProperty("client") String clientPublicKeyBase64, @JsonProperty("items") List<String> itemsToUnveil) {
     this.clientPublicKeyBase64 = clientPublicKeyBase64;
-    this.itemsToDecode = itemsToDecode;
+    this.itemsToUnveil = itemsToUnveil;
   }
 
   public String getClientPublicKeyBase64() {
     return clientPublicKeyBase64;
   }
 
-  public List<String> getItemsToDecode() {
-    return itemsToDecode;
+  public List<String> getItemsToUnveil() {
+    return itemsToUnveil;
   }
 }

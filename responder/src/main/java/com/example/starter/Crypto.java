@@ -3,7 +3,6 @@ package com.example.starter;
 import com.google.crypto.tink.subtle.AesGcmJce;
 import com.google.crypto.tink.subtle.Base64;
 import com.google.crypto.tink.subtle.EllipticCurves;
-import io.vertx.core.json.Json;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -13,10 +12,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
-public class Crypto {
+public final class Crypto {
 
-  private static ECPrivateKey PRIVATE_KEY = loadPrivateKey();
+  private static final ECPrivateKey PRIVATE_KEY = loadPrivateKey();
 
+  /**
+   * @param request an unveiling request, as sent from the JavaScript client.
+   * @return a base64 encoded, aes-encrypted, Json array of the unveiled items.
+   */
   public static String unveil(UnveilRequest request) {
     try {
       return unveil0(request);
@@ -25,30 +28,43 @@ public class Crypto {
     }
   }
 
-  public static String unveil0(UnveilRequest request) throws GeneralSecurityException {
-    // decrypt each item with the SIV key.
-    List<String> unveiledItems = unveilAesSivWithSecretKey(request);
-    String unveiledJsonArray = Json.encode(unveiledItems);
-    byte[] unveiledJsonArrayBytes = unveiledJsonArray.getBytes(StandardCharsets.UTF_8);
-
-    // encrypt the unveiled json with the secret key that this responder and the client had negotiated.
-    byte[] peersPublicKeyBytes = Base64.decode(request.getClientPublicKeyBase64());
-    ECPublicKey clientsPublicKey = EllipticCurves.getEcPublicKey(peersPublicKeyBytes);
-    byte[] sharedSecret = EllipticCurves.computeSharedSecret(PRIVATE_KEY, clientsPublicKey);
-    // AES requires 256 bits (=32 bytes) while curve P-384 gives 384 bits (=48 bytes), so we take the first 32bytes
-    // this is how WebCrypto does it.
-    byte[] key = Arrays.copyOf(sharedSecret, 32);
-
+  private static String unveil0(UnveilRequest request) throws GeneralSecurityException {
+    byte[] unveiledJsonArrayBytes = unveiledJsonArrayBytes(request.getItemsToUnveil());
+    byte[] key = ecdhSharedSecret(request);
     byte[] encrypted = new AesGcmJce(key)
       .encrypt(unveiledJsonArrayBytes, null);
 
     return Base64.encode(encrypted);
   }
 
-  private static List<String> unveilAesSivWithSecretKey(UnveilRequest request) {
-    return request.getItemsToDecode().stream()
-      .map(String::toUpperCase) // <-- this is our super encryption
-      .collect(Collectors.toList());
+  private static byte[] ecdhSharedSecret(UnveilRequest request) throws GeneralSecurityException {
+    byte[] clientsPublicKeyBytes = Base64.decode(request.getClientPublicKeyBase64());
+    ECPublicKey clientsPublicKey = EllipticCurves.getEcPublicKey(clientsPublicKeyBytes);
+    byte[] sharedSecret = EllipticCurves.computeSharedSecret(PRIVATE_KEY, clientsPublicKey);
+    // AES requires 256 bits (=32 bytes) while curve P-384 gives 384 bits (=48 bytes), so we take the first 32bytes
+    // this is how WebCrypto does it.
+    return Arrays.copyOf(sharedSecret, 32);
+  }
+
+  private static byte[] unveiledJsonArrayBytes(List<String> request) {
+    return request.stream()
+      .map(Crypto::unveilTokenWithSecretKey)
+      .map(s -> String.format("\"%s\"", s))
+      .collect(Collectors.joining(",", "[", "]"))
+      .getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static String unveilTokenWithSecretKey(String token) {
+    // super doper secret decryption aka reversed string.
+
+    int i, len = token.length();
+    StringBuilder dest = new StringBuilder(len);
+
+    for (i = (len - 1); i >= 0; i--) {
+      dest.append(token.charAt(i));
+    }
+
+    return dest.toString();
   }
 
   private static ECPrivateKey loadPrivateKey() {
