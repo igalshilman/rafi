@@ -67,9 +67,9 @@ const unveiler = (function() {
 		const end = "-----END PUBLIC KEY-----";
 		const key64 = AGENT_PUBLIC_KEY_PEM.replace(start, "").replace(end, "").replaceAll("\n", "");
 		const buffer = base64ToArrayBuffer(key64);
-
+		const webcryptoKey = await window.crypto.subtle.importKey("spki", buffer, CURVE_SPEC, true,[]);
 		return {
-			key: await window.crypto.subtle.importKey("spki", buffer, CURVE_SPEC, true,[]),
+			key: webcryptoKey,
 			key64: key64
 		};
 	}
@@ -84,7 +84,7 @@ const unveiler = (function() {
 	 * 
 	 */
 	function ourKeyPair() {
-		return  window.crypto.subtle.generateKey(CURVE_SPEC, false, ["deriveBits"]);
+		return window.crypto.subtle.generateKey(CURVE_SPEC, false, ["deriveBits"]);
 	}
 
 	async function handshake() {
